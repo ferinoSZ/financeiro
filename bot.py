@@ -8,6 +8,48 @@ load_dotenv
 token = os.getenv("token_telegram")
 bot = telebot.TeleBot(token)
 
+@bot.message_handler(commands=['pesquisar', 'buscar'])
+def comando_pesquisa(message):
+    try:
+        partes = message.text.split()
+
+        if len(partes) <=1:
+            bot.reply_to(
+                message, 
+                "💡 *Como usar o comando pesquisar:*\n\n"
+                "• `/pesquisar Alimentacao` (busca por categoria)\n"
+                "• `/pesquisar SAIDA` ou `/pesquisar ENTRADA` (busca por tipo)",
+                parse_mode="Markdown"
+            )
+            return
+        termo = partes[1]
+
+        filtros = {}
+
+        if termo.upper() in ["ENTRADA" , "SAIDA"]:
+            filtros['tipo'] = termo.upper()
+        else:
+            filtros['categoria'] = termo
+
+        resultados = gastos_servicos.buscar_gastos(filtros)
+
+        if not resultados:
+            bot.reply_to(message, f" Nenhum lançamento para {termo}")
+            return
+
+        mensagem_final = f"🔍 *Resultados da busca por {termo}:*\n\n"
+        for item in resultados:
+            detalhe = "🟢" if item['tipo'] == 'ENTRADA' else "🔴"
+            valor_americano = f"{item['valor']:,.2f}"
+            valor_formatado = valor_americano.replace(".", "X").replace(",", ".").replace("X", ",")
+            data_str = item['dia'].strftime('%d/%m/%Y') if item['dia'] else "S/D"
+
+            mensagem_final += f"{detalhe} *{item['descricao']}* - R$ {valor_formatado} ({item['categoria']}) em {data_str}\n"
+        bot.reply_to(message, mensagem_final, parse_mode="Markdown")
+
+    except Exception as e:
+        bot.reply_to(message, f" Erro ao realizar a busca: {str(e)}")
+
 @bot.message_handler(commands=['historico'])
 def pegar_historico(message):
     try:
@@ -47,7 +89,7 @@ def ecoar_texto(message):
     texto = message.text
     palavras = texto.split()
     valor_final = palavras[-1]
-    if palavras[-2] in ligacoes:
+    if  [-2] in ligacoes:
         resto_palavra = palavras[:-2]
     else:
         resto_palavra = palavras[:-1]
