@@ -1,6 +1,92 @@
 from financia_db import pegar_conexao
-from servicos.categorizador import categorizar
 from datetime import datetime
+from servicos.categorizador import (
+    categorizar,
+    obter_categorias,
+    registrar_correcao,
+    obter_id_categoria,
+    buscar_subcategoria
+)
+
+
+def obter_id_categoria(nome_categoria):
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = pegar_conexao()
+        cursor = conexao.cursor()
+
+        cursor.execute(
+            """
+            SELECT id
+            FROM financeiro.categorias
+            WHERE nome = %s
+              AND categoria_pai_id IS NULL
+              AND status = 'ATIVA'
+            """,
+            (nome_categoria,)
+        )
+
+        resultado = cursor.fetchone()
+
+        if resultado:
+            return resultado["id"]
+
+        return None
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conexao is not None:
+            conexao.close()
+
+
+def buscar_subcategoria(descricao, categoria_pai_id):
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = pegar_conexao()
+        cursor = conexao.cursor()
+
+        cursor.execute(
+            """
+            SELECT id, nome, contexto
+            FROM financeiro.categorias
+            WHERE categoria_pai_id = %s
+              AND status = 'ATIVA'
+            """,
+            (categoria_pai_id,)
+        )
+
+        subcategorias = cursor.fetchall()
+
+        descricao_normalizada = descricao.lower()
+
+        for subcategoria in subcategorias:
+            contexto = (subcategoria["contexto"] or "").lower()
+            nome = subcategoria["nome"].lower()
+
+            if nome in descricao_normalizada:
+                return subcategoria
+
+            if contexto and any(
+                termo.strip() in descricao_normalizada
+                for termo in contexto.split(",")
+                if termo.strip()
+            ):
+                return subcategoria
+
+        return None
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conexao is not None:
+            conexao.close()
+
+
 
 def registrar_gasto(data):
     descricao = data.get('descricao')
@@ -12,21 +98,53 @@ def registrar_gasto(data):
     categoria = data.get('categoria') or categorizar(descricao)
 
     tipo = "ENTRADA" if categoria == "Receitas" else "SAIDA"
-    
+
     dia = data.get('dia')
     if not dia:
         dia = datetime.now().strftime('%Y-%m-%d')
 
+    # Identifica uma possível subcategoria
+    subcategoria_id = None
+
+    categoria_pai_id = obter_id_categoria(categoria)
+
+    if categoria_pai_id is not None:
+        subcategoria = buscar_subcategoria(
+            descricao,
+            categoria_pai_id
+        )
+
+        if subcategoria is not None:
+            subcategoria_id = subcategoria["id"]
+
     conexao = None
     cursor = None
+
     try:
         conexao = pegar_conexao()
         cursor = conexao.cursor()
-        cursor.execute("INSERT INTO financeiro.gastos (descricao, categoria, valor, dia, tipo) VALUES (%s, %s, %s, %s, %s)", (descricao, categoria, valor, dia, tipo))
+
+        cursor.execute(
+            """
+            INSERT INTO financeiro.gastos
+                (descricao, categoria, subcategoria_id, valor, dia, tipo)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                descricao,
+                categoria,
+                subcategoria_id,
+                valor,
+                dia,
+                tipo
+            )
+        )
+
         conexao.commit()
 
     except Exception as erro:
-        return({"error": f"Erro no bando de dados: {str(erro)}"}, 500)
+        return {"error": f"Erro no banco de dados: {str(erro)}"}, 500
+
     finally:
         if cursor is not None:
             cursor.close()
@@ -37,7 +155,7 @@ def registrar_gasto(data):
 
 def obter_historico(categoria=None):
     query = """
-        SELECT descricao, valor, categoria, tipo, dia 
+        SELECT id, descricao, valor, categoria, tipo, dia 
         FROM financeiro.gastos
     """
     valores_query = []
@@ -145,3 +263,102 @@ def editar_gasto(id, data):
     cursor.close()
 
     return {"message": "Gasto atualizado com sucesso!"}
+
+
+
+def corrigir_categoria(id_gasto, nova_categoria):
+    if nova_categoria not in obter_categorias():
+        return {
+            "error": (
+                f"Categoria '{nova_categoria}' inválida. "
+                "Confira as categorias disponíveis."
+            )
+        }, 400
+
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = pegar_conexao()
+        cursor = conexao.cursor()
+
+        cursor.execute(
+            """
+            SELECT descricao, categoria
+            FROM financeiro.gastos
+            WHERE id = %s
+            """,
+            (id_gasto,)
+        )
+
+        gasto = cursor.fetchone()
+
+        if not gasto:
+            return {"error": "Lançamento não encontrado."}, 404
+
+        descricao = gasto["descricao"]
+        categoria_anterior = gasto["categoria"]
+
+        if categoria_anterior == nova_categoria:
+            return {
+                "message": "O lançamento já possui essa categoria."
+            }
+
+        cursor.execute(
+            """
+            UPDATE financeiro.gastos
+            SET categoria = %s
+            WHERE id = %s
+            """,
+            (nova_categoria, id_gasto)
+        )
+
+        cursor.execute(
+            """
+            INSERT INTO financeiro.correcoes_categorizacao
+            (
+                gasto_id,
+                descricao,
+                categoria_anterior,
+                categoria_corrigida
+            )
+            VALUES (%s, %s, %s, %s)
+            """,
+            (
+                id_gasto,
+                descricao,
+                categoria_anterior,
+                nova_categoria
+            )
+        )
+
+        id_correcao = cursor.lastrowid
+
+        conexao.commit()
+
+        registrar_correcao(
+            id_correcao,
+            descricao,
+            nova_categoria
+        )
+
+        return {
+            "message": (
+                f"Categoria corrigida de '{categoria_anterior}' "
+                f"para '{nova_categoria}' e feedback registrado!"
+            )
+        }
+
+    except Exception as erro:
+        if conexao is not None:
+            conexao.rollback()
+
+        return {
+            "error": f"Erro ao corrigir categoria: {erro}"
+        }, 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conexao is not None:
+            conexao.close()
