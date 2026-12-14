@@ -4,88 +4,7 @@ from servicos.categorizador import (
     categorizar,
     obter_categorias,
     registrar_correcao,
-    obter_id_categoria,
-    buscar_subcategoria
 )
-
-
-def obter_id_categoria(nome_categoria):
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute(
-            """
-            SELECT id
-            FROM financeiro.categorias
-            WHERE nome = %s
-              AND categoria_pai_id IS NULL
-              AND status = 'ATIVA'
-            """,
-            (nome_categoria,)
-        )
-
-        resultado = cursor.fetchone()
-
-        if resultado:
-            return resultado["id"]
-
-        return None
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-        if conexao is not None:
-            conexao.close()
-
-
-def buscar_subcategoria(descricao, categoria_pai_id):
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute(
-            """
-            SELECT id, nome, contexto
-            FROM financeiro.categorias
-            WHERE categoria_pai_id = %s
-              AND status = 'ATIVA'
-            """,
-            (categoria_pai_id,)
-        )
-
-        subcategorias = cursor.fetchall()
-
-        descricao_normalizada = descricao.lower()
-
-        for subcategoria in subcategorias:
-            contexto = (subcategoria["contexto"] or "").lower()
-            nome = subcategoria["nome"].lower()
-
-            if nome in descricao_normalizada:
-                return subcategoria
-
-            if contexto and any(
-                termo.strip() in descricao_normalizada
-                for termo in contexto.split(",")
-                if termo.strip()
-            ):
-                return subcategoria
-
-        return None
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-        if conexao is not None:
-            conexao.close()
-
 
 
 def registrar_gasto(data):
@@ -103,20 +22,6 @@ def registrar_gasto(data):
     if not dia:
         dia = datetime.now().strftime('%Y-%m-%d')
 
-    # Identifica uma possível subcategoria
-    subcategoria_id = None
-
-    categoria_pai_id = obter_id_categoria(categoria)
-
-    if categoria_pai_id is not None:
-        subcategoria = buscar_subcategoria(
-            descricao,
-            categoria_pai_id
-        )
-
-        if subcategoria is not None:
-            subcategoria_id = subcategoria["id"]
-
     conexao = None
     cursor = None
 
@@ -127,13 +32,12 @@ def registrar_gasto(data):
         cursor.execute(
             """
             INSERT INTO financeiro.gastos
-                (descricao, categoria, subcategoria_id, valor, dia, tipo)
-            VALUES (%s, %s, %s, %s, %s, %s)
+                (descricao, categoria, valor, dia, tipo)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (
                 descricao,
                 categoria,
-                subcategoria_id,
                 valor,
                 dia,
                 tipo

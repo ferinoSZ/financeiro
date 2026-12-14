@@ -1,5 +1,4 @@
 import chromadb
-from financia_db import pegar_conexao
 from chromadb.utils import embedding_functions
 chroma_client = chromadb.PersistentClient(path="./chroma_data")
 
@@ -16,14 +15,6 @@ colecao_correcoes = chroma_client.get_or_create_collection(
     name="colecao_correcoes",
     embedding_function=modelo_ia
 )
-
-
-colecao_subcategorias = chroma_client.get_or_create_collection(
-    name="colecao_subcategorias",
-    embedding_function=modelo_ia
-)
-
-
 
 def registrar_correcao(id_correcao, descricao, categoria):
     colecao_correcoes.upsert(
@@ -70,20 +61,7 @@ dados_semente = {
     
     "Outros": "diversos, outros gastos, despesas gerais, tarifa desconhecida, pix enviado sem identificação",
 
-    
-    "Eletrônicos e Acessórios": """
-        Comprei um mouse Bluetooth
-        Comprei um teclado mecânico
-        Comprei um headset gamer
-        Comprei um controle para PC
-        Comprei um celular
-        Comprei um monitor
-        Comprei uma caixinha de som
-        Comprei um acessório para meu setup
-        Comprei um teclado para computador
-        Comprei um mouse sem fio
-    """
-
+    "Receitas": "salário, renda extra, freelances, vendas online, cashback, prêmios, bônus, comissão, dividendos, juros recebidos, aluguel recebido"
 }
 
 def sincronizar_dados_semente():
@@ -101,223 +79,7 @@ sincronizar_dados_semente()
 
 
 def obter_categorias():
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute("""
-            SELECT nome
-            FROM financeiro.categorias
-            WHERE status = 'ATIVA'
-              AND categoria_pai_id IS NULL
-            ORDER BY nome
-        """)
-
-        categorias = cursor.fetchall()
-
-        return [categoria["nome"] for categoria in categorias]
-
-    except Exception as erro:
-        print(f"Erro ao consultar categorias: {erro}")
-
-        return list(dados_semente.keys())
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if conexao is not None:
-            conexao.close()
-
-
-def obter_hierarquia_categorias():
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute("""
-            SELECT
-                filha.id,
-                filha.nome,
-                filha.categoria_pai_id,
-                pai.nome AS categoria_pai
-            FROM financeiro.categorias AS filha
-            LEFT JOIN financeiro.categorias AS pai
-                ON filha.categoria_pai_id = pai.id
-            WHERE filha.status = 'ATIVA'
-            ORDER BY pai.nome, filha.nome
-        """)
-
-        return cursor.fetchall()
-
-    except Exception as erro:
-        print(f"Erro ao consultar hierarquia: {erro}")
-        return []
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if conexao is not None:
-            conexao.close()
-
-
-
-def obter_subcategorias(categoria_pai):
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute("""
-            SELECT filha.id, filha.nome
-            FROM financeiro.categorias AS filha
-            JOIN financeiro.categorias AS pai
-                ON filha.categoria_pai_id = pai.id
-            WHERE pai.nome = %s
-              AND pai.status = 'ATIVA'
-              AND filha.status = 'ATIVA'
-            ORDER BY filha.nome
-        """, (categoria_pai,))
-
-        return cursor.fetchall()
-
-    except Exception as erro:
-        print(f"Erro ao consultar subcategorias: {erro}")
-        return []
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if conexao is not None:
-            conexao.close()
-
-
-
-def obter_id_categoria(nome_categoria):
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute("""
-            SELECT id
-            FROM financeiro.categorias
-            WHERE nome = %s
-              AND categoria_pai_id IS NULL
-              AND status = 'ATIVA'
-        """, (nome_categoria,))
-
-        categoria = cursor.fetchone()
-
-        if categoria:
-            return categoria["id"]
-
-        return None
-
-    except Exception as erro:
-        print(f"Erro ao consultar ID da categoria: {erro}")
-        return None
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if conexao is not None:
-            conexao.close()
-
-
-
-def sincronizar_subcategorias():
-    conexao = None
-    cursor = None
-
-    try:
-        conexao = pegar_conexao()
-        cursor = conexao.cursor()
-
-        cursor.execute("""
-            SELECT id, nome, contexto, categoria_pai_id
-            FROM financeiro.categorias
-            WHERE categoria_pai_id IS NOT NULL
-              AND status = 'ATIVA'
-        """)
-
-        subcategorias = cursor.fetchall()
-
-        for subcategoria in subcategorias:
-            contexto = subcategoria["contexto"] or subcategoria["nome"]
-
-            colecao_subcategorias.upsert(
-                ids=[str(subcategoria["id"])],
-                documents=[
-                    f"{subcategoria['nome']}. Exemplos: {contexto}"
-                ],
-                metadatas=[{
-                    "categoria_id": subcategoria["id"],
-                    "categoria": subcategoria["nome"],
-                    "categoria_pai_id": subcategoria["categoria_pai_id"]
-                }]
-            )
-
-        print(
-            f"{len(subcategorias)} subcategoria(s) sincronizada(s)."
-        )
-
-    except Exception as erro:
-        print(f"Erro ao sincronizar subcategorias: {erro}")
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if conexao is not None:
-            conexao.close()
-
-
-
-def buscar_subcategoria(descricao, categoria_pai_id):
-    try:
-        if colecao_subcategorias.count() == 0:
-            return None
-
-        resultado = colecao_subcategorias.query(
-            query_texts=[descricao],
-            n_results=colecao_subcategorias.count(),
-            where={"categoria_pai_id": categoria_pai_id},
-            include=["metadatas", "distances", "documents"]
-        )
-
-        if not resultado["ids"] or not resultado["ids"][0]:
-            return None
-
-        melhor_distancia = resultado["distances"][0][0]
-        melhor_metadado = resultado["metadatas"][0][0]
-
-        # Limite experimental: precisa ser validado com testes reais.
-        if melhor_distancia > 0.5:
-            return None
-
-        return {
-            "id": melhor_metadado["categoria_id"],
-            "nome": melhor_metadado["categoria"],
-            "distancia": melhor_distancia
-        }
-
-    except Exception as erro:
-        print(f"Erro ao buscar subcategoria: {erro}")
-        return None
+    return sorted(dados_semente.keys())
 
 
 def categorizar(descricao):

@@ -2,6 +2,7 @@ import os
 import pymysql
 from dotenv import load_dotenv
 
+
 load_dotenv()
 
 def pegar_conexao():
@@ -13,3 +14,5 @@ def pegar_conexao():
         port=int(os.getenv("MYSQL_PORT", 3306)),
         cursorclass=pymysql.cursors.DictCursor
     )
+
+
