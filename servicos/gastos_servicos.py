@@ -8,11 +8,15 @@ from servicos.categorizador import (
 
 
 def registrar_gasto(data):
+    chat_id = data.get('chat_id')
     descricao = data.get('descricao')
     valor = data.get('valor')
-
+    
     if not descricao or not valor:
         return {"error": "Descrição e valor são obrigatórios."}, 400
+
+    if not chat_id:
+        return {"error": "Desculpe, usuário não identificado."}, 400
 
     categoria = data.get('categoria') or categorizar(descricao)
 
@@ -32,10 +36,11 @@ def registrar_gasto(data):
         cursor.execute(
             """
             INSERT INTO financeiro.gastos
-                (descricao, categoria, valor, dia, tipo)
-            VALUES (%s, %s, %s, %s, %s)
+                (chat_id, descricao, categoria, valor, dia, tipo)
+            VALUES (%s, %s, %s, %s, %s, %s)
             """,
             (
+                chat_id,
                 descricao,
                 categoria,
                 valor,
@@ -57,19 +62,22 @@ def registrar_gasto(data):
 
     return {"message": "Gasto registrado com sucesso!"}
 
-def obter_historico(categoria=None):
+def obter_historico(chat_id,categoria=None):
+    conexao = None
+    cursor = None
+
     query = """
         SELECT id, descricao, valor, categoria, tipo, dia 
         FROM financeiro.gastos
+        WHERE chat_id = %s
     """
-    valores_query = []
+    valores_query = [chat_id]
 
     if categoria:
-        query += " WHERE categoria = %s"
+        query += " AND categoria = %s"
         valores_query.append(categoria)
 
-    else:
-        query += " ORDER BY id DESC LIMIT 10"
+    query += " ORDER BY id DESC LIMIT 10"
     try:
         conexao = pegar_conexao()
         cursor = conexao.cursor()
@@ -89,9 +97,9 @@ def obter_historico(categoria=None):
         if conexao is not None:
             conexao.close()
 
-def buscar_gastos(filtros):
-    query = "SELECT * FROM financeiro.gastos WHERE 1=1"
-    valores = []
+def buscar_gastos(chat_id, filtros):
+    query = "SELECT * FROM financeiro.gastos WHERE chat_id = %s"
+    valores = [chat_id]
 
     if 'categoria' in filtros:
         query += " AND categoria = %s"
@@ -170,7 +178,7 @@ def editar_gasto(id, data):
 
 
 
-def corrigir_categoria(id_gasto, nova_categoria):
+def corrigir_categoria( chat_id, id_gasto, nova_categoria):
     if nova_categoria not in obter_categorias():
         return {
             "error": (
@@ -190,9 +198,10 @@ def corrigir_categoria(id_gasto, nova_categoria):
             """
             SELECT descricao, categoria
             FROM financeiro.gastos
-            WHERE id = %s
+            WHERE id = %s 
+            AND chat_id = %s
             """,
-            (id_gasto,)
+            (id_gasto, chat_id)
         )
 
         gasto = cursor.fetchone()
@@ -213,8 +222,9 @@ def corrigir_categoria(id_gasto, nova_categoria):
             UPDATE financeiro.gastos
             SET categoria = %s
             WHERE id = %s
+            AND chat_id = %s
             """,
-            (nova_categoria, id_gasto)
+            (nova_categoria, id_gasto, chat_id)
         )
 
         cursor.execute(
@@ -223,14 +233,16 @@ def corrigir_categoria(id_gasto, nova_categoria):
             (
                 gasto_id,
                 descricao,
+                chat_id,
                 categoria_anterior,
                 categoria_corrigida
             )
-            VALUES (%s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (
                 id_gasto,
                 descricao,
+                chat_id,
                 categoria_anterior,
                 nova_categoria
             )

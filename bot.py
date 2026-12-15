@@ -4,10 +4,9 @@ from dotenv import load_dotenv
 from servicos import gastos_servicos
 from servicos.categorizador import (
     categorizar_com_aprendizado,
-    registrar_correcao
 )
 
-load_dotenv
+load_dotenv()
 
 token = os.getenv("token_telegram")
 bot = telebot.TeleBot(token)
@@ -53,6 +52,7 @@ def confirmar_categoria(call):
             categoria = gasto["categoria_original"]
 
         data = {
+            "chat_id": call.message.chat.id,
             "descricao": gasto["descricao"],
             "valor": gasto["valor"],
             "categoria": categoria
@@ -113,7 +113,6 @@ def comando_pesquisa(message):
             )
             return
         termo = partes[1]
-
         filtros = {}
 
         if termo.upper() in ["ENTRADA" , "SAIDA"]:
@@ -121,7 +120,7 @@ def comando_pesquisa(message):
         else:
             filtros['categoria'] = termo
 
-        resultados = gastos_servicos.buscar_gastos(filtros)
+        resultados = gastos_servicos.buscar_gastos(message.chat.id, filtros)
 
         if not resultados:
             bot.reply_to(message, f" Nenhum lançamento para {termo}")
@@ -149,7 +148,7 @@ def pegar_historico(message):
 
         if len(palavras) > 1:
             categoria_filtrada = palavras[1]
-        dados = gastos_servicos.obter_historico(categoria_filtrada)
+        dados = gastos_servicos.obter_historico(message.chat.id,categoria_filtrada)
         if not dados:
             bot.reply_to(message, "Não há nada no histórico, histórico vazio...!!!")
             return
@@ -194,6 +193,7 @@ def corrigir_categoria_comando(message):
         nova_categoria = partes[2].strip()
 
         resultado = gastos_servicos.corrigir_categoria(
+            message.chat.id,
             id_gasto,
             nova_categoria
         )
@@ -278,7 +278,8 @@ def ecoar_texto(message):
     
     data = {
         "descricao": descricao,
-        "valor": valor
+        "valor": valor,
+        "chat_id": message.chat.id
     }
 
     # Analisa a descrição usando as correções anteriores
