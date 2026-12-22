@@ -1,3 +1,5 @@
+from services.export_service import gerar_pdf_busca, formatar_moeda
+
 def registrar_consulta_handlers(bot, gastos_service):
     @bot.message_handler(commands=['pesquisar', 'buscar'])
     def comando_pesquisa(message):
@@ -27,15 +29,12 @@ def registrar_consulta_handlers(bot, gastos_service):
                 bot.reply_to(message, f" Nenhum lançamento para {termo}")
                 return
 
-            mensagem_final = f"🔍 *Resultados da busca por {termo}:*\n\n"
-            for item in resultados:
-                detalhe = "🟢" if item['tipo'] == 'ENTRADA' else "🔴"
-                valor_americano = f"{item['valor']:,.2f}"
-                valor_formatado = valor_americano.replace(".", "X").replace(",", ".").replace("X", ",")
-                data_str = item['dia'].strftime('%d/%m/%Y') if item['dia'] else "S/D"
+            arquivo, total, quantidade = gerar_pdf_busca(resultados, termo)
+            legenda = f"*Extrato:* {termo}\n*Lançamentos:* {quantidade}\n*Total:* {formatar_moeda(total)}"
 
-                mensagem_final += f"{detalhe} * {item['id']} {item['descricao']}* - R$ {valor_formatado} ({item['categoria']}) em {data_str}\n"
-            bot.reply_to(message, mensagem_final, parse_mode="Markdown")
+            bot.send_document(message.chat.id, arquivo, caption=legenda, parse_mode="Markdown")
+
+
 
         except Exception as e:
             bot.reply_to(message, f" Erro ao realizar a busca: {str(e)}")
